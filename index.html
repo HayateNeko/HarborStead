@@ -1592,6 +1592,7 @@ function padPoll(now){requestAnimationFrame(padPoll);
  // In HarborView the sticks are read by viewFrame; only B / View (leave) are handled here.
  if(window.harborViewing){const d=pad.buttons.map(b=>b.pressed);if((d[1]&&!padPrev[1])||(d[8]&&!padPrev[8]))exitView();padPrev=d;padLast=now;return}
  const dt=Math.min(.05,(now-padLast)/1000);padLast=now;
+ if(document.getElementById('voyage')){padPrev=pad.buttons.map(b=>b.pressed);return}
  const down=pad.buttons.map(b=>b.pressed),hit=i=>down[i]&&!padPrev[i];
  const axis=i=>Math.abs(pad.axes[i]||0)>.25?pad.axes[i]:0;
  let dx=(down[15]?1:0)-(down[14]?1:0),dy=(down[13]?1:0)-(down[12]?1:0);
@@ -2216,7 +2217,7 @@ const WORLD=['tiles','lines','tracks','plots','growth','north','south','legacyNo
 const ferry=document.createElement('button');ferry.type='button';ferry.className='ferry';$('.place').append(ferry);
 const baseGrass=[...grass],palmGrass=[0xd3c976,0xd4ca77,0xd2c875,0xd5cb78,0xd3c977,0xd4ca75,0xd2c976];
 function theme(){const palm=city.island===1;grass.splice(0,grass.length,...(palm?palmGrass:baseGrass));ocean.uniforms.tropic.value=palm?1:0;
- ferry.textContent=palm?'⛴ Sail to Founding Isle':'⛴ Sail to Palm Isle';const brow=$('.place .eyebrow');brow.replaceChildren(brow.firstElementChild,palm?' Island 02 · Palm Isle':' Island 01 · Founding Isle')}
+ ferry.textContent='⛴ Island ferry';const brow=$('.place .eyebrow');brow.replaceChildren(brow.firstElementChild,palm?' Island 02 · Palm Isle':' Island 01 · Founding Isle')}
 const baseTree=tree;
 tree=(x,z,s=1,y=0,kind=0,p=scene)=>{if(city.island!==1)return baseTree(x,z,s,y,kind,p);s*=1.6;
  part('cyl',0x9a7048,x,y+.7*s,z,.17*s,1.4*s,.17*s,0,0,.1,p);for(let i=0;i<6;i++){const a=i*1.047;part('ball',i%2?0x3f9a5a:0x55b365,x-.07*s+Math.cos(a)*.42*s,y+1.38*s,z+Math.sin(a)*.42*s,.5*s,.07*s,.16*s,0,-a,0,p)}part('ball',0x7a5230,x-.07*s,y+1.32*s,z,.13*s,.13*s,.13*s,0,0,0,p)};
@@ -2228,14 +2229,109 @@ function sail(){
  const here=Object.fromEntries(WORLD.map(k=>[k,city[k]])),f=fresh();
  const there=city.other||{...Object.fromEntries(WORLD.map(k=>[k,f[k]])),tiles:{[stationKey]:{...westStation}},residents:[],pop:0,lines:{},tracks:{},plots:{},growth:0,north:0,south:0,weather:{type:'clear',left:0}};
  Object.assign(city,there);city.other=here;city.island=city.island===1?0:1;
- sanitizeCity();rebuild();resetCamera();save();updateUI();showTown();notify(city.island===1?'Welcome to Palm Isle! Try the Tiki bar and Surf shop.':'Back on Founding Isle.');
+ sanitizeCity();rebuild();resetCamera();applyLighting();save();updateUI();showTown();notify(city.island===1?'Welcome to Palm Isle! Try the Tiki bar and Surf shop.':'Back on Founding Isle.');
 }
-ferry.onclick=()=>{
- if(city.island===1||city.other){sail();return}
- const ready=city.cash>=15000&&city.pop>=40;
- showDialog(`<h2 id="dialogTitle">Palm Isle</h2><p>A tropical second island with palm trees, turquoise water and two new buildings. The ferry pass costs ${currency(15000)} and needs 40 residents. Cash is shared between islands.</p><button class="primary" id="buyFerry" ${ready?'':'disabled'}>${ready?'Buy ferry pass':'Not ready yet'}</button>`);
- $('#buyFerry').onclick=()=>{if(city.cash<15000||city.pop<40)return;city.cash-=15000;dialog.close();sail()};
+/* ---- Island travel: picker and loading screens ---- */
+const svg=(box,body,cls='')=>`<svg class="${cls}" viewBox="${box}" aria-hidden="true">${body}</svg>`;
+const FERRY=`<g class="iv-puffs" fill="#fff"><circle cx="34" cy="10" r="5"/><circle cx="34" cy="10" r="4"/><circle cx="34" cy="10" r="3"/></g><rect x="28" y="14" width="12" height="16" fill="#e4676a"/><rect x="28" y="14" width="12" height="5" fill="#254c3d"/><rect x="17" y="27" width="48" height="17" rx="4" fill="#fff6e2"/><g fill="#3fb6b9"><rect x="23" y="31" width="8" height="8" rx="2"/><rect x="36" y="31" width="8" height="8" rx="2"/><rect x="49" y="31" width="8" height="8" rx="2"/></g><path d="M2 43h76l-9 17H13z" fill="#2f7fb8"/><path d="M4 47h72" stroke="#fff6e2" stroke-width="3"/>`;
+const ivSea=c=>`<ellipse cx="200" cy="268" rx="192" ry="36" fill="${c}"/><ellipse class="iv-ring" cx="200" cy="262" rx="164" ry="31" fill="none" stroke="#fff" stroke-width="3"/>`;
+const pine=(x,y,s,d)=>`<g transform="translate(${x} ${y}) scale(${s})"><g class="iv-sway" style="animation-delay:-${d}s"><rect x="-3" y="-8" width="6" height="12" fill="#7a4a28"/><path d="M0-52 17-24H-17zM0-36 21-6H-21z" fill="#2f7a46"/></g></g>`;
+const palm=(x,y,s,d)=>`<g transform="translate(${x} ${y}) scale(${s})"><g class="iv-sway" style="animation-delay:-${d}s"><path d="M-4 4Q4-34-3-70h8Q14-32 6 4z" fill="#9a7048"/><g fill="#3f9a5a"><path d="M1-70Q-22-94-48-66Q-22-76 1-70z"/><path d="M1-70Q26-96 50-64Q24-76 1-70z"/><path d="M1-70Q-34-70-38-42Q-20-64 1-70z"/><path d="M1-70Q36-70 40-40Q22-64 1-70z"/><path d="M1-70Q-8-104 18-104Q4-94 1-70z"/></g><circle cx="-3" cy="-66" r="5" fill="#7a5230"/><circle cx="6" cy="-65" r="5" fill="#7a5230"/></g></g>`;
+const smoke=(x,y)=>`<g transform="translate(${x} ${y})" fill="#fff6e2"><circle class="iv-smoke" r="8"/><circle class="iv-smoke" r="8" style="animation-delay:-1s"/><circle class="iv-smoke" r="8" style="animation-delay:-2s"/></g>`;
+const dock=`<g stroke="#7a4a28" stroke-width="7"><path d="M92 232v38M122 238v36M152 244v32"/></g><path d="M80 226 166 240l-4 14-86-14z" fill="#c98a4b"/>`;
+const ART={
+ founding:ivSea('#2fa9cb')+`<path d="M62 232q12 46 138 48t140-48z" fill="#9a9a8c"/><ellipse cx="200" cy="230" rx="140" ry="42" fill="#f2d58f"/><ellipse cx="204" cy="222" rx="122" ry="34" fill="#8cc95a"/>`
+  +`<g class="iv-beam"><path d="M126 76 8 46v62z" fill="#fff3a8"/></g><path d="M108 216l8-126h24l8 126z" fill="#fbf1da"/><path d="M113 144h30l1 20h-32z" fill="#e4676a"/><rect x="108" y="84" width="40" height="8" fill="#38404f"/><rect x="116" y="66" width="24" height="20" fill="#ffd76a"/><path d="M110 68l18-22 18 22z" fill="#38404f"/><path d="M128 46V24" stroke="#7a4a28" stroke-width="3"/><path class="iv-flag" d="M129 25l26 7-26 9z" fill="#d9534f"/>`
+  +pine(94,214,1,0)+pine(326,216,1.1,1.2)+pine(304,204,.8,2)+smoke(262,122)+`<rect x="255" y="126" width="13" height="30" fill="#fbf1da"/><rect x="194" y="166" width="92" height="56" fill="#fbf1da"/><path d="M182 170l26-36h62l28 36z" fill="#8a4e32"/><g class="iv-glow" fill="#ffd76a"><rect x="206" y="180" width="20" height="18"/><rect x="254" y="180" width="20" height="18"/></g><rect x="232" y="188" width="16" height="34" fill="#7a4a28"/>`+pine(172,226,.6,.6)+dock,
+ palm:ivSea('#35d0c4')+`<ellipse cx="200" cy="238" rx="146" ry="44" fill="#e6c378"/><ellipse cx="200" cy="228" rx="140" ry="40" fill="#f8e2a2"/><ellipse cx="208" cy="220" rx="92" ry="24" fill="#d3c976"/>`
+  +`<circle class="iv-sun" cx="320" cy="56" r="28" fill="#ffd76a"/>`+palm(108,224,1.35,0)+palm(304,220,1.5,1.4)+palm(146,206,.9,2.2)
+  +`<g fill="#7a5230"><rect x="190" y="166" width="8" height="58"/><rect x="262" y="166" width="8" height="58"/></g><path d="M170 172l60-48 60 48q-60-12-120 0z" fill="#c9953f"/><path d="M182 164q48-12 96 0M198 150q32-9 64 0" stroke="#9a7048" stroke-width="3" fill="none"/><rect x="196" y="190" width="68" height="34" fill="#c98a4b"/><path d="M208 190v34M222 190v34M236 190v34M250 190v34" stroke="#9a7048" stroke-width="3"/><rect x="190" y="185" width="80" height="8" fill="#e4676a"/><rect x="301" y="214" width="6" height="34" fill="#7a5230"/><path class="iv-flame" d="M304 190q15 18 0 27-15-9 0-27z" fill="#ff8a3d"/>`
+  +`<path d="M118 244l5 9 10 1-8 7 2 10-9-5-9 5 2-10-8-7 10-1z" fill="#e07a5f"/>`+dock
 };
+// To add the third island: add an entry here and its art above, then teach travel() to store it.
+const ISLANDS=[
+ {id:0,art:'founding',name:'Founding Isle',note:'Lighthouse, pine trees and your first harbor.',sky:'linear-gradient(#4fc1ed,#53c6ec 30%,#59d6e7 75%,#2a9fc0)',
+  tips:['Buildings need a road that connects back to the harbor.','Power poles can link up to two tiles apart.','Parks and gardens earn a bonus when it rains.','Cash is shared between your islands.']},
+ {id:1,art:'palm',name:'Palm Isle',note:'Palm trees, turquoise water, Tiki bar and Surf shop.',sky:'linear-gradient(#ffb98a,#ffd59a 28%,#6fe0d6 70%,#1faeb0)',
+  tips:['Try the Tiki bar and Surf shop, only found here.','Cash is shared between your islands.','Storms cut power output, so keep some spare.','Lower taxes keep your residents happier.']}
+];
+const art=i=>svg('0 0 400 320',ART[i.art],'iv-art');
+const introCSS=document.querySelector('#intro style')?.textContent.replaceAll('#intro','#voyage')||'';
+const skyHTML=document.querySelector('#intro .sky')?.innerHTML||'',waterEl=document.querySelector('#intro .water')?.cloneNode(true);
+waterEl?.querySelector('.boat')?.remove();
+const voyStyle=document.createElement('style');voyStyle.textContent=introCSS+`
+#voyage .hero{width:min(94vw,52vh);aspect-ratio:5/4;position:relative;animation:none}
+#voyage .hero>svg{position:absolute;display:block;overflow:visible}
+#voyage .iv-art{inset:0;width:100%;height:100%}
+#voyage .hero>.iv-ferry{width:22%;bottom:2%;left:0;transition:left .15s linear}
+#voyage .iv-sign{margin:0;padding:8px 22px;border-radius:14px;background:#8a4e32;border:3px solid #5f3420;color:#fff6e2;font:700 clamp(18px,5vw,28px) Fraunces,serif;text-align:center}
+#voyage .load .track .iv-ferry{position:absolute;left:0;bottom:15px;width:52px;margin-left:-26px;z-index:2;overflow:visible;transition:left .15s linear}
+.iv-sway,.iv-flag,.iv-flame,.iv-ring,.iv-sun,.iv-smoke,.iv-puffs circle{transform-box:fill-box;transform-origin:center}
+.iv-sway{transform-origin:50% 100%;animation:ivSway 3s ease-in-out infinite alternate}
+.iv-flag{transform-origin:left;animation:ivWave .9s ease-in-out infinite alternate}
+.iv-beam{transform-origin:126px 76px;animation:ivBeam 3.2s ease-in-out infinite}
+.iv-smoke{animation:ivSmoke 3s linear infinite}
+.iv-puffs circle{animation:ivSmoke 1.8s linear infinite}.iv-puffs circle:nth-child(2){animation-delay:-.6s}.iv-puffs circle:nth-child(3){animation-delay:-1.2s}
+.iv-glow{animation:ivGlow 2.4s ease-in-out infinite alternate}
+.iv-flame{transform-origin:50% 100%;animation:ivFlame .35s ease-in-out infinite alternate}
+.iv-ring{animation:ivRing 3s ease-in-out infinite}
+.iv-sun{animation:ivRing 4s ease-in-out infinite}
+@keyframes ivSway{from{transform:rotate(-3deg)}to{transform:rotate(4deg)}}
+@keyframes ivWave{to{transform:skewY(9deg) scaleX(.82)}}
+@keyframes ivBeam{0%,100%{opacity:.1;transform:rotate(-14deg)}50%{opacity:.75;transform:rotate(16deg)}}
+@keyframes ivSmoke{from{opacity:.9;transform:translate(0,0) scale(.5)}to{opacity:0;transform:translate(-22px,-42px) scale(1.6)}}
+@keyframes ivGlow{from{opacity:.65}}
+@keyframes ivFlame{to{transform:scale(.8,1.2)}}
+@keyframes ivRing{50%{transform:scale(1.05);opacity:.55}}
+.iv-list{display:grid;gap:10px}
+.iv-card{display:flex;gap:12px;align-items:center;width:100%;padding:10px;text-align:left;font:inherit;color:#213e36;background:#fbf8ee;border:2px solid #e3dfce;border-radius:14px;cursor:pointer}
+.iv-card .iv-art,.iv-card .iv-soon{width:96px;height:77px;flex-shrink:0}
+.iv-card .iv-art *{animation:none}.iv-card .iv-beam{display:none}
+.iv-card b{display:block;font-family:Fraunces,serif;font-size:17px}.iv-card small{display:block}.iv-card em{display:block;margin-top:4px;font-style:normal;font-weight:800;color:#2f7a46}
+.iv-card:disabled{cursor:default;opacity:.65}
+.iv-soon{display:grid;place-items:center;font-size:34px;border:2px dashed #b9b39c;border-radius:12px}`;
+document.head.append(voyStyle);
+
+let voyaging=false;
+addEventListener('keydown',e=>{if(voyaging){e.preventDefault();e.stopImmediatePropagation()}},true);
+// Same pacing as the login screen: 7 seconds, stalls and bursts, jittered each time.
+function loadingScreen(dest,arrive){
+ voyaging=window.introActive=true;document.activeElement?.blur();
+ const el=document.createElement('div');el.id='voyage';el.className='loading';el.setAttribute('role','status');el.setAttribute('aria-label','Sailing to '+dest.name);el.style.opacity=0;
+ el.innerHTML=`<section class="load" style="background:${dest.sky}"><div class="sky" aria-hidden="true">${skyHTML}</div><h2 class="iv-sign">Sailing to ${dest.name}</h2><div class="hero">${art(dest)}${svg('0 0 80 62',FERRY,'iv-ferry')}</div>${waterEl?.outerHTML||''}<div class="track"><div class="bar"><i></i></div>${svg('0 0 80 62',FERRY,'iv-ferry')}</div><div class="pct">Loading 0%</div><div class="tip"><b>Mayor’s tip</b><span></span></div></section>`;
+ document.body.append(el);
+ const $v=s=>el.querySelector(s),fill=$v('.bar i'),pct=$v('.pct'),tip=$v('.tip span'),ship=$v('.hero>.iv-ferry'),rider=$v('.track .iv-ferry');
+ let n=Math.floor(Math.random()*dest.tips.length);const next=()=>tip.textContent=dest.tips[n++%dest.tips.length];next();
+ const j=v=>v+(Math.random()-.5)*.05,curve=[[0,0],[.08,j(.17)],[.2,j(.21)],[.28,j(.46)],[.45,j(.51)],[.53,j(.55)],[.6,j(.76)],[.72,j(.79)],[.8,j(.89)],[.93,.92],[.96,.99],[1,1]];
+ const progress=t=>{const i=curve.findIndex(c=>c[0]>=t);if(i<1)return 0;const [a,x]=curve[i-1],[b,y]=curve[i],f=(t-a)/(b-a);return x+(y-x)*f*f*(3-2*f)};
+ requestAnimationFrame(()=>requestAnimationFrame(()=>el.style.opacity=1));
+ // swap islands only once the screen is covered
+ setTimeout(()=>{arrive();const start=performance.now(),rot=setInterval(next,2500);
+  const step=()=>{const t=Math.min(1,(performance.now()-start)/7000),shown=progress(t);
+   fill.style.width=rider.style.left=shown*100+'%';ship.style.left=shown*24+'%';pct.textContent='Loading '+Math.floor(shown*100)+'%';
+   if(t<1){requestAnimationFrame(step);return}
+   clearInterval(rot);el.classList.add('done');setTimeout(()=>{el.remove();voyaging=window.introActive=false},800)};
+  step()},800);
+}
+function travel(){
+ if(visiting||voyaging)return;
+ const dest=ISLANDS[city.island===1?0:1];
+ if(dialog.open)dialog.close();
+ loadingScreen(dest,sail);
+}
+function openIslands(){
+ if(visiting||voyaging)return;
+ const here=city.island===1?1:0,owned=here===1||!!city.other,ready=city.cash>=15000&&city.pop>=40;
+ const cards=ISLANDS.map(i=>{const current=i.id===here,locked=!current&&!owned&&i.id===1;
+  const status=current?'You are here':!locked?'Sail here':ready?`Buy ferry pass, ${currency(15000)}`:`Locked: needs ${currency(15000)} and 40 residents`;
+  return `<button type="button" class="iv-card" data-isle="${i.id}" ${current||(locked&&!ready)?'disabled':''}>${art(i)}<span><b>${i.name}</b><small>${i.note}</small><em>${status}</em></span></button>`}).join('');
+ showDialog(`<h2 id="dialogTitle">Island ferry</h2><div class="iv-list">${cards}<button type="button" class="iv-card" disabled><span class="iv-soon" aria-hidden="true">?</span><span><b>Third island</b><small>Uncharted waters.</small><em>Coming soon</em></span></button></div>`);
+ document.querySelectorAll('.iv-card[data-isle]').forEach(b=>b.onclick=()=>{
+  if(voyaging)return;
+  if(+b.dataset.isle===1&&city.island!==1&&!city.other){if(city.cash<15000||city.pop<40)return;city.cash-=15000}
+  travel()});
+}
+ferry.onclick=openIslands;
 
 /* ---- Graphics quality ---- */
 const GFX=['Low','Medium','High','Ultra'];
